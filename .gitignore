@@ -1,0 +1,7 @@
+/target/
+**/dist/
+**/node_modules/
+*.db
+keys/private.key
+keys/private.key.b64
+.DS_Store

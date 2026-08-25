@@ -1,0 +1,10 @@
+[package]
+name = "limitless-keygen"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+limitless-core = { path = "../../crates/limitless-core" }
+base64 = "0.22"
