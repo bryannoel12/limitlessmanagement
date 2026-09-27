@@ -1,0 +1,34 @@
+Limitless Management — school computer
+
+INSTALL
+1. Double-click LimitlessManagement-Setup.exe
+2. If Windows asks to allow the app, click Yes
+3. Click Next, then Install
+4. Open Limitless Management from the Desktop or the Start menu
+5. Paste the subscription code sent to your school (starts with LM1.)
+6. Create the headteacher username and PIN (at least 6 characters)
+7. Sign in
+
+SECOND COMPUTER
+The same code works on a second school laptop.
+On the first computer: Settings → Second computer → copy the code or save a .lm1 file to USB.
+On the second laptop: paste the code or open the file.
+
+USERS AND PINS
+Headteacher adds teachers and the accountant under Settings → Users.
+To reset a staff PIN: Settings → Users → Reset selected PIN.
+If the headteacher login is lost, ask Limitless for a recovery code, then use Recover headteacher on the sign-in screen.
+
+SCHOOL LOGO ON REPORT CARDS
+Settings → School logo → upload PNG/JPEG.
+It appears on Academics → Term reports and GES exports → Reports.
+
+TIMETABLE TIMES
+Timetable → Period times → change start/end → Save period times.
+Then click cells to assign subjects and teachers.
+
+BACKUPS
+Settings → Backups before promotions or term-end.
+Copies go to Documents → Limitless Management → Backups.
+
+Full guide: see How-to-use.md from your Limitless contact, or docs/HOW-TO-USE.md in the project.

@@ -8,6 +8,8 @@ export interface SchoolRecord {
   email?: string;
   location?: string;
   created_at: string;
+  sync_url?: string;
+  sync_token?: string;
 }
 
 export interface PaymentRecord {
@@ -48,6 +50,14 @@ export interface PaymentWithLicense {
 }
 
 export const api = {
+  hasAdminPin: () => invoke<boolean>("has_admin_pin"),
+  setupAdminPin: (pin: string) => invoke<void>("setup_admin_pin", { pin }),
+  unlockAdmin: (pin: string) => invoke<void>("unlock_admin", { pin }),
+  lockAdmin: () => invoke<void>("lock_admin"),
+  changeAdminPin: (old_pin: string, new_pin: string) =>
+    invoke<void>("change_admin_pin", { old_pin, new_pin }),
+  createBackup: () => invoke<string>("create_admin_backup"),
+  restoreBackup: (path: string) => invoke<void>("restore_admin_backup", { path }),
   getDashboard: () => invoke<DashboardStats>("get_dashboard"),
   listSchools: () => invoke<SchoolRecord[]>("list_schools"),
   createSchool: (data: {
@@ -57,6 +67,8 @@ export const api = {
     email?: string;
     location?: string;
   }) => invoke<SchoolRecord>("create_school", data),
+  saveSchoolSync: (school_id: string, sync_url?: string, sync_token?: string) =>
+    invoke<SchoolRecord>("save_school_sync", { school_id, sync_url, sync_token }),
   recordPayment: (data: {
     school_id: string;
     plan: string;
@@ -68,6 +80,8 @@ export const api = {
   }) => invoke<PaymentWithLicense>("record_payment", data),
   listPayments: () => invoke<PaymentRecord[]>("list_payments"),
   listLicenses: () => invoke<IssuedLicense[]>("list_licenses"),
+  generateRecoveryCode: (school_id: string) =>
+    invoke<string>("generate_recovery_code", { school_id }),
   exportPublicKey: () => invoke<string>("export_public_key"),
   getDefaultAcademicYear: () => invoke<string>("get_default_academic_year"),
 };
@@ -114,4 +128,9 @@ export function formatDate(iso: string) {
 
 export function formatMoney(amount: number) {
   return `₵${amount.toLocaleString("en-GH", { minimumFractionDigits: 2 })}`;
+}
+
+export function friendlyError(err: unknown) {
+  const text = String(err);
+  return text.replace(/^error: /i, "").replace(/^[A-Za-z.]+error:?\s*/i, "");
 }

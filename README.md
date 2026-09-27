@@ -1,102 +1,157 @@
 # Limitless Management
 
-Ghana school management desktop system with **manual payment** subscriptions (per term or yearly).
+Desktop school operations for Ghana — students, fees, marks, attendance, staff, timetable, promotion, and GES printouts — sold on **term or yearly subscriptions** with **manual MoMo / cash** payment.
 
-## What's included
+Schools work **offline**. You keep the admin app. They get a Windows installer and a signed activation code.
 
-| App | Purpose |
-|-----|---------|
-| **admin-app** | Your private tool — register schools, record MoMo/cash payments, generate subscription codes |
-| **school-app** | Installed at each school — activate license, manage students (more modules coming) |
+## The two apps
 
-Shared Rust library: `crates/limitless-core` (license signing, Ghana class levels, models).
+| App | Who uses it | What it does |
+|-----|-------------|--------------|
+| **Limitless Admin** | You | Register schools, record payments, issue Ed25519 subscription codes |
+| **Limitless Management** | Each school | Activate, then run the school: logins, students, fees, academics, GES exports |
 
-## Prerequisites
+Shared library: `crates/limitless-core` (license crypto, Ghana class levels, models).
+
+## Prerequisites (build machine only)
 
 - [Rust](https://rustup.rs/)
 - [Node.js](https://nodejs.org/) 18+
-- **Visual Studio Build Tools** (Windows) with the **Desktop development with C++** workload — required to compile Rust/Tauri
-- Windows (primary target; Tauri also supports macOS/Linux)
+- **Visual Studio Build Tools** with the **Desktop development with C++** workload
+- Windows (primary target)
+
+Schools never install Rust, Node, or C++. They only run the Setup.exe you send.
 
 ## First-time setup
 
 ```powershell
-# 1. Generate license keys (creates school-app/src-tauri/public.key)
-.\scripts\setup-keys.ps1
-
-# 2. Install admin app dependencies
-cd admin-app
-npm install
-
-# 3. Install school app dependencies
-cd ..\school-app
-npm install
+powershell -ExecutionPolicy Bypass -File .\scripts\install-windows.ps1
 ```
+
+That checks the toolchain, writes a **unique** license keypair (never a shared development key), and installs npm dependencies.
 
 ## Run in development
 
-**Admin app** (you — record payments):
+Admin (you):
 
 ```powershell
 cd admin-app
 npm run tauri dev
 ```
 
-**School app** (school desktop):
+Create an admin PIN on first launch. Add a school, record a payment, copy the code.
+
+School app:
 
 ```powershell
 cd school-app
 npm run tauri dev
 ```
 
+Paste the code, create the headteacher PIN (6+ characters), then sign in.
+
 ## Manual payment workflow
 
-1. School pays you via **MTN MoMo** (or cash/bank).
-2. Open **Limitless Admin** → **Schools** → add the school.
-3. **Record Payment** → select school, term/year, amount, method → **Generate subscription code**.
-4. Copy the code and send it on **WhatsApp**.
-5. School opens **Limitless Management** → paste code → activated.
+1. School pays via **MTN MoMo**, other mobile money, bank, or cash.
+2. **Limitless Admin → Schools** → add the school (once).
+3. **Record payment** → plan, year, amount → **Generate subscription code**.
+4. Send the code on WhatsApp. The school may paste it on **two computers**.
+5. Each laptop opens Limitless Management, pastes the code, and shows the same school license.
 
-You see all payments under **Payment History** and active licenses under **Licenses**.
+Expired subscription → the school app is **read-only** until you send a new code.
 
-## Subscription plans
+Plans: Term 1 / 2 / 3 (GES default end dates) or Yearly.
 
-- **Term 1 / 2 / 3** — expires at default GES term end dates
-- **Yearly** — covers full academic year
+## Client installer (what the school uses)
 
-Expired subscription → school app is **read-only** until you send a new code.
-
-## Project structure
-
-```
-Limitless Management/
-├── admin-app/          # Tauri admin (manual payments)
-├── school-app/         # Tauri school desktop
-├── crates/limitless-core/
-├── scripts/setup-keys.ps1
-└── keys/               # Dev public key (private key gitignored)
-```
-
-## Build installers
+On the build PC:
 
 ```powershell
-cd admin-app
-npm run tauri build
-
-cd ..\school-app
-npm run tauri build
+powershell -ExecutionPolicy Bypass -File .\scripts\build-with-msvc.ps1
 ```
 
-Installers appear in each app's `src-tauri/target/release/bundle/`.
+That produces:
 
-## Important
+```
+dist-installers\LimitlessManagement-Setup.exe
+dist-installers\How-to-install.txt
+```
 
-- Keep **admin-app** and `keys/private.key` private — only you run the admin tool.
-- Distribute only **school-app** to schools.
-- If you regenerate keys, rebuild the school app so `public.key` matches.
+Send only the Setup.exe. Keep **Limitless Admin** and `keys/private.key` on your machine.
 
-## Next modules (planned)
+## Admin exe (what you keep)
 
-- Marks & term reports
-- Staff & timetable
-- PDF exports for GES visits
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\build-admin-exe.ps1
+```
+
+That produces:
+
+```
+dist-installers\LimitlessAdmin.exe
+dist-installers\How-to-use.md
+```
+
+## How to use both apps
+
+See **[docs/HOW-TO-USE.md](docs/HOW-TO-USE.md)** for school install steps, daily modules, logo on report cards, editable timetable times, and recovery.
+
+If you rotate keys (`cargo run --release --manifest-path scripts\keygen\Cargo.toml -- --force`), rebuild the school installer so `public.key` matches.
+
+## iPhone app
+
+The school app is the same product on iPhone: same subscription code, logins, students, fees, and attendance. The phone uses a bottom tab bar.
+
+**You cannot build an iPhone app on Windows.** Apple requires a Mac with Xcode.
+
+On a Mac (after this project is copied over):
+
+```bash
+cd school-app
+npm install
+npm run ios:init
+npm run ios:dev
+```
+
+Or:
+
+```bash
+chmod +x scripts/build-ios.sh
+./scripts/build-ios.sh
+```
+
+Then open `school-app/src-tauri/gen/apple` in Xcode, sign with an Apple ID, and install on the iPhone.
+
+The school pastes **the same license code** they use on the Windows laptop. Phone data is stored on the phone (it does not automatically copy students from the laptop unless they restore a backup).
+
+To put it on the App Store you need an Apple Developer account.
+
+## Security
+
+- License codes are Ed25519-signed (`LM1.payload.signature`) and verified offline.
+- Admin is PIN-locked; school commands require a logged-in role (headteacher / teacher / accountant).
+- PINs are stored with Argon2id. Failed logins lock for two minutes after five tries.
+- Backups write to **Documents → Limitless Management → Backups**.
+
+## School modules
+
+- **Logins** — headteacher, class teacher, accountant
+- **Students** — admission, class, guardian contacts
+- **Fees** — term setup, collection, receipts, defaulters, SMS / WhatsApp reminders
+- **Academics** — GES subjects, class + exam marks, terminal reports
+- **Staff** — records and class-teacher assignment
+- **Timetable** — 8 periods, Monday–Friday
+- **Attendance** — weekly register (P / A / L / E)
+- **Promotion** — year-end (uncheck repeaters; SHS 3 graduates)
+- **GES exports** — class register, attendance, staff list, timetable, defaulters, term reports
+
+## Project layout
+
+```
+LimitlessManagement/
+├── admin-app/                 # Tauri admin
+├── school-app/                # Tauri school desktop + iPhone
+├── crates/limitless-core/     # licenses + Ghana domain
+├── scripts/                   # keys, Windows install, client Setup.exe
+└── keys/                      # private.key is gitignored — keep it here
+```

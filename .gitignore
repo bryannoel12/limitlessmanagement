@@ -1,7 +1,12 @@
 /target/
 **/dist/
 **/node_modules/
+dist-installers/
 *.db
 keys/private.key
 keys/private.key.b64
+**/private.key
 .DS_Store
+*.log
+.vscode/
+.idea/

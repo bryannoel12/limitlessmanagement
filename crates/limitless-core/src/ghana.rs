@@ -16,6 +16,28 @@ pub const CLASS_LEVELS: &[&str] = &[
     "SHS 3",
 ];
 
+pub const USER_ROLES: &[&str] = &["headteacher", "teacher", "accountant"];
+
+pub fn next_class_level(class_level: &str) -> Option<&'static str> {
+    let i = CLASS_LEVELS.iter().position(|c| *c == class_level)?;
+    CLASS_LEVELS.get(i + 1).copied()
+}
+
+/// Normalize Ghana phone numbers to 233XXXXXXXXX.
+pub fn ghana_msisdn(phone: &str) -> Option<String> {
+    let digits: String = phone.chars().filter(|c| c.is_ascii_digit()).collect();
+    if digits.starts_with("233") && digits.len() == 12 {
+        return Some(digits);
+    }
+    if digits.starts_with('0') && digits.len() == 10 {
+        return Some(format!("233{}", &digits[1..]));
+    }
+    if digits.len() == 9 {
+        return Some(format!("233{digits}"));
+    }
+    None
+}
+
 /// Default term end dates (month-day) for a given academic year start.
 /// Schools can adjust in settings later; these are sensible GES defaults.
 pub fn default_term_expiry(academic_year: &str, term: crate::SubscriptionPlan) -> Option<chrono::NaiveDate> {
@@ -107,4 +129,43 @@ pub fn default_subjects_for_class(class_level: &str) -> Vec<&'static str> {
         "Integrated Science",
         "Social Studies",
     ]
+}
+
+pub const WEEKDAYS: &[&str] = &["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
+
+pub const STAFF_ROLES: &[&str] = &[
+    "Headteacher",
+    "Assistant Headteacher",
+    "Teacher",
+    "Administrator",
+    "Accountant",
+    "Librarian",
+    "Other",
+];
+
+pub const ATTENDANCE_STATUSES: &[&str] = &["present", "absent", "late", "excused"];
+
+use crate::models::PeriodInfo;
+
+/// Typical basic-school periods (break after 3, lunch after 6).
+pub fn school_periods() -> Vec<PeriodInfo> {
+    vec![
+        period(1, "Period 1", "08:00", "08:40"),
+        period(2, "Period 2", "08:40", "09:20"),
+        period(3, "Period 3", "09:20", "10:00"),
+        period(4, "Period 4", "10:20", "11:00"),
+        period(5, "Period 5", "11:00", "11:40"),
+        period(6, "Period 6", "11:40", "12:20"),
+        period(7, "Period 7", "13:20", "14:00"),
+        period(8, "Period 8", "14:00", "14:40"),
+    ]
+}
+
+fn period(number: i32, label: &str, start: &str, end: &str) -> PeriodInfo {
+    PeriodInfo {
+        number,
+        label: label.to_string(),
+        start: start.to_string(),
+        end: end.to_string(),
+    }
 }

@@ -5,9 +5,11 @@ use std::sync::Mutex;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use chrono::{DateTime, Utc};
 use limitless_core::{
-    build_payload, IssuedLicense, KeyPair, PaymentMethod, PaymentRecord, SchoolRecord, SubscriptionPlan,
+    build_payload, build_recovery_payload, hash_secret, is_argon_hash, validate_pin,
+    verify_secret, IssuedLicense, KeyPair, PaymentMethod, PaymentRecord, SchoolRecord,
+    SubscriptionPlan,
 };
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, DatabaseName};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -19,6 +21,12 @@ pub enum DbError {
 
 impl From<rusqlite::Error> for DbError {
     fn from(value: rusqlite::Error) -> Self {
+        Self::Message(value.to_string())
+    }
+}
+
+impl From<std::io::Error> for DbError {
+    fn from(value: std::io::Error) -> Self {
         Self::Message(value.to_string())
     }
 }
@@ -74,8 +82,13 @@ impl AdminDb {
                 key TEXT PRIMARY KEY NOT NULL,
                 value TEXT NOT NULL
             );
+
+            INSERT OR IGNORE INTO settings (key, value) VALUES ('schema_version', '2');
             ",
         )?;
+        // Optional online-sync credentials per school (Turso URL + token).
+        let _ = conn.execute("ALTER TABLE schools ADD COLUMN sync_url TEXT", []);
+        let _ = conn.execute("ALTER TABLE schools ADD COLUMN sync_token TEXT", []);
         Ok(Self {
             conn: Mutex::new(conn),
             data_dir: data_dir.to_path_buf(),
@@ -160,7 +173,7 @@ impl AdminDb {
     pub fn list_schools(&self) -> Result<Vec<SchoolRecord>, DbError> {
         let conn = self.conn.lock().map_err(|_| DbError::Message("lock poisoned".into()))?;
         let mut stmt = conn.prepare(
-            "SELECT id, name, contact_name, phone, email, location, created_at FROM schools ORDER BY name",
+            "SELECT id, name, contact_name, phone, email, location, created_at, sync_url, sync_token FROM schools ORDER BY name",
         )?;
         let rows = stmt.query_map([], |row| {
             Ok(SchoolRecord {
@@ -171,6 +184,8 @@ impl AdminDb {
                 email: row.get(4)?,
                 location: row.get(5)?,
                 created_at: parse_dt(&row.get::<_, String>(6)?),
+                sync_url: row.get(7)?,
+                sync_token: row.get(8)?,
             })
         })?;
         Ok(rows.filter_map(Result::ok).collect())
@@ -192,6 +207,8 @@ impl AdminDb {
             email: email.map(str::to_string),
             location: location.map(str::to_string),
             created_at: Utc::now(),
+            sync_url: None,
+            sync_token: None,
         };
         let conn = self.conn.lock().map_err(|_| DbError::Message("lock poisoned".into()))?;
         conn.execute(
@@ -207,6 +224,29 @@ impl AdminDb {
             ],
         )?;
         Ok(school)
+    }
+
+    pub fn save_school_sync(
+        &self,
+        school_id: Uuid,
+        sync_url: Option<&str>,
+        sync_token: Option<&str>,
+    ) -> Result<SchoolRecord, DbError> {
+        let url = sync_url.map(str::trim).filter(|s| !s.is_empty());
+        let token = sync_token.map(str::trim).filter(|s| !s.is_empty());
+        let conn = self.conn.lock().map_err(|_| DbError::Message("lock poisoned".into()))?;
+        let n = conn.execute(
+            "UPDATE schools SET sync_url = ?1, sync_token = ?2 WHERE id = ?3",
+            params![url, token, school_id.to_string()],
+        )?;
+        if n == 0 {
+            return Err(DbError::Message("school not found".into()));
+        }
+        drop(conn);
+        self.list_schools()?
+            .into_iter()
+            .find(|s| s.id == school_id)
+            .ok_or_else(|| DbError::Message("school not found".into()))
     }
 
     pub fn record_payment(
@@ -272,7 +312,7 @@ impl AdminDb {
                 plan_to_str(plan),
                 payment.academic_year,
                 payment.amount_ghs,
-                method_to_str(method),
+                method_to_str(payment.method.clone()),
                 payment.reference,
                 payment.notes,
                 payment.paid_at.to_rfc3339(),
@@ -295,6 +335,22 @@ impl AdminDb {
         )?;
 
         Ok((payment, license))
+    }
+
+    pub fn generate_recovery_code(&self, school_id: Uuid) -> Result<String, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Message("lock poisoned".into()))?;
+        let (school_name,): (String,) = conn.query_row(
+            "SELECT name FROM schools WHERE id = ?1",
+            params![school_id.to_string()],
+            |row| Ok((row.get(0)?,)),
+        ).map_err(|_| DbError::Message("school not found".into()))?;
+        drop(conn);
+
+        let keys = self.signing_key()?;
+        let payload = build_recovery_payload(school_id, &school_name, "headteacher_recovery")
+            .map_err(|e| DbError::Message(e.to_string()))?;
+        keys.sign_recovery_payload(&payload)
+            .map_err(|e| DbError::Message(e.to_string()))
     }
 
     pub fn list_payments(&self) -> Result<Vec<PaymentRecord>, DbError> {
@@ -362,6 +418,87 @@ impl AdminDb {
             total_revenue,
             active_licenses,
         })
+    }
+
+    fn setting(&self, key: &str) -> Result<Option<String>, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Message("lock poisoned".into()))?;
+        let result = conn.query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            params![key],
+            |row| row.get::<_, String>(0),
+        );
+        match result {
+            Ok(v) => Ok(Some(v)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    fn set_setting(&self, key: &str, value: &str) -> Result<(), DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Message("lock poisoned".into()))?;
+        conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    pub fn has_admin_pin(&self) -> Result<bool, DbError> {
+        Ok(self.setting("admin_pin_hash")?.is_some())
+    }
+
+    pub fn setup_admin_pin(&self, pin: &str) -> Result<(), DbError> {
+        if self.has_admin_pin()? {
+            return Err(DbError::Message("An admin PIN already exists.".into()));
+        }
+        validate_pin(pin).map_err(|e| DbError::Message(e.to_string()))?;
+        let hash = hash_secret(pin).map_err(|e| DbError::Message(e.to_string()))?;
+        self.set_setting("admin_pin_hash", &hash)
+    }
+
+    pub fn verify_admin_pin(&self, pin: &str) -> Result<bool, DbError> {
+        match self.setting("admin_pin_hash")? {
+            Some(hash) if is_argon_hash(&hash) => Ok(verify_secret(pin, &hash)),
+            Some(_) => Ok(false),
+            None => Ok(false),
+        }
+    }
+
+    pub fn change_admin_pin(&self, old_pin: &str, new_pin: &str) -> Result<(), DbError> {
+        if !self.verify_admin_pin(old_pin)? {
+            return Err(DbError::Message("Current PIN is incorrect.".into()));
+        }
+        validate_pin(new_pin).map_err(|e| DbError::Message(e.to_string()))?;
+        let hash = hash_secret(new_pin).map_err(|e| DbError::Message(e.to_string()))?;
+        self.set_setting("admin_pin_hash", &hash)
+    }
+
+    fn backups_dir() -> PathBuf {
+        dirs::document_dir()
+            .or_else(dirs::home_dir)
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("Limitless Management")
+            .join("Backups")
+    }
+
+    pub fn create_backup(&self) -> Result<String, DbError> {
+        let dir = Self::backups_dir();
+        fs::create_dir_all(&dir)?;
+        let stamp = Utc::now().format("%Y%m%d-%H%M%S");
+        let dest = dir.join(format!("admin-{stamp}.db"));
+        let conn = self.conn.lock().map_err(|_| DbError::Message("lock poisoned".into()))?;
+        conn.backup(DatabaseName::Main, &dest, None)?;
+        Ok(dest.to_string_lossy().into_owned())
+    }
+
+    pub fn restore_backup(&self, path: &str) -> Result<(), DbError> {
+        let src = Path::new(path);
+        if !src.exists() {
+            return Err(DbError::Message("Backup file not found.".into()));
+        }
+        let mut conn = self.conn.lock().map_err(|_| DbError::Message("lock poisoned".into()))?;
+        conn.restore(DatabaseName::Main, src, None::<fn(rusqlite::backup::Progress)>)?;
+        Ok(())
     }
 }
 

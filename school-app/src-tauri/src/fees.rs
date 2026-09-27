@@ -1,3 +1,4 @@
+use chrono::Utc;
 use limitless_core::{
     current_academic_year, FeeItem, FeePayment, FeePaymentDetail, PaymentMethod, StudentFeeBalance,
 };
@@ -88,7 +89,6 @@ impl SchoolDb {
             0 => stmt.query_map([], map_fee_item)?,
             1 => stmt.query_map(params![param_values[0]], map_fee_item)?,
             _ => stmt.query_map(params![param_values[0], param_values[1]], map_fee_item)?,
-            _ => unreachable!(),
         };
         Ok(rows.filter_map(Result::ok).collect())
     }
@@ -107,6 +107,7 @@ impl SchoolDb {
             ));
         }
 
+        let created = Utc::now();
         let item = FeeItem {
             id: Uuid::new_v4(),
             name: name.to_string(),
@@ -114,12 +115,13 @@ impl SchoolDb {
             academic_year: academic_year.to_string(),
             term: term.to_string(),
             class_level: class_level.map(str::to_string),
-            created_at: Utc::now(),
+            created_at: created,
         };
 
+        let stamp = created.to_rfc3339();
         let conn = self.conn.lock().map_err(|_| DbError::Message("lock poisoned".into()))?;
         conn.execute(
-            "INSERT INTO fee_items (id, name, amount_ghs, academic_year, term, class_level, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            "INSERT INTO fee_items (id, name, amount_ghs, academic_year, term, class_level, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
             params![
                 item.id.to_string(),
                 item.name,
@@ -127,10 +129,35 @@ impl SchoolDb {
                 item.academic_year,
                 item.term,
                 item.class_level,
-                item.created_at.to_rfc3339(),
+                stamp,
+                stamp,
             ],
         )?;
         Ok(item)
+    }
+
+    pub fn delete_fee_item(&self, id: Uuid) -> Result<(), DbError> {
+        if self.is_read_only()? {
+            return Err(DbError::Message(
+                "Subscription expired or not activated. Renew to change fees.".into(),
+            ));
+        }
+        let conn = self.conn.lock().map_err(|_| DbError::Message("lock poisoned".into()))?;
+        let paid: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM fee_payments WHERE fee_item_id = ?1",
+            params![id.to_string()],
+            |row| row.get(0),
+        )?;
+        if paid > 0 {
+            return Err(DbError::Message(
+                "This fee already has receipts. Leave it in place so history stays accurate.".into(),
+            ));
+        }
+        let n = conn.execute("DELETE FROM fee_items WHERE id = ?1", params![id.to_string()])?;
+        if n == 0 {
+            return Err(DbError::Message("Fee item not found.".into()));
+        }
+        Ok(())
     }
 
     pub fn record_fee_payment(
@@ -149,6 +176,7 @@ impl SchoolDb {
         }
 
         let receipt_number = self.next_receipt_number()?;
+        let paid_at = Utc::now();
         let payment = FeePayment {
             id: Uuid::new_v4(),
             receipt_number,
@@ -158,22 +186,24 @@ impl SchoolDb {
             method,
             reference: reference.map(str::to_string),
             notes: notes.map(str::to_string),
-            paid_at: Utc::now(),
+            paid_at,
         };
 
+        let stamp = paid_at.to_rfc3339();
         let conn = self.conn.lock().map_err(|_| DbError::Message("lock poisoned".into()))?;
         conn.execute(
-            "INSERT INTO fee_payments (id, receipt_number, student_id, fee_item_id, amount_ghs, method, reference, notes, paid_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            "INSERT INTO fee_payments (id, receipt_number, student_id, fee_item_id, amount_ghs, method, reference, notes, paid_at, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
             params![
                 payment.id.to_string(),
                 payment.receipt_number,
                 payment.student_id.to_string(),
                 payment.fee_item_id.to_string(),
                 payment.amount_ghs,
-                method_to_str(method),
+                method_to_str(payment.method.clone()),
                 payment.reference,
                 payment.notes,
-                payment.paid_at.to_rfc3339(),
+                stamp,
+                stamp,
             ],
         )?;
         Ok(payment)
@@ -255,7 +285,7 @@ impl SchoolDb {
             });
         }
 
-        balances.sort_by(|a, b| b.balance.partial_cmp(&a.balance).unwrap());
+        balances.sort_by(|a, b| b.balance.partial_cmp(&a.balance).unwrap_or(std::cmp::Ordering::Equal));
         Ok(balances)
     }
 
@@ -265,6 +295,29 @@ impl SchoolDb {
             .flatten()
             .map(|l| l.academic_year)
             .unwrap_or_else(current_academic_year)
+    }
+
+    pub fn get_setting(&self, key: &str) -> Result<Option<String>, DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Message("lock poisoned".into()))?;
+        let result = conn.query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            params![key],
+            |row| row.get::<_, String>(0),
+        );
+        match result {
+            Ok(v) => Ok(Some(v)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<(), DbError> {
+        let conn = self.conn.lock().map_err(|_| DbError::Message("lock poisoned".into()))?;
+        conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
+            params![key, value],
+        )?;
+        Ok(())
     }
 }
 

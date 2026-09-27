@@ -1,0 +1,8 @@
+{
+  "identifier": "com.limitless.school",
+  "bundle": {
+    "iOS": {
+      "minimumSystemVersion": "14.0"
+    }
+  }
+}

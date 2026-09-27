@@ -261,6 +261,8 @@ impl SchoolDb {
             },
         )?;
         let subjects: Vec<_> = subject_rows.filter_map(Result::ok).collect();
+        drop(stmt);
+        drop(conn);
 
         let entered: Vec<_> = subjects.iter().filter(|s| s.total > 0.0).collect();
         let average = if entered.is_empty() {
@@ -276,14 +278,7 @@ impl SchoolDb {
             .collect();
         let total_students = class_mates.len() as u32;
 
-        let mut averages: Vec<(Uuid, f64)> = Vec::new();
-        for mate in &class_mates {
-            let report = self.student_average(mate.id, academic_year, term)?;
-            if report > 0.0 {
-                averages.push((mate.id, report));
-            }
-        }
-        averages.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+        let averages = self.class_averages(&student.class_level, academic_year, term)?;
         let position = averages
             .iter()
             .position(|(id, _)| *id == student_id)
@@ -304,19 +299,29 @@ impl SchoolDb {
         })
     }
 
-    fn student_average(
+    fn class_averages(
         &self,
-        student_id: Uuid,
+        class_level: &str,
         academic_year: &str,
         term: &str,
-    ) -> Result<f64, DbError> {
+    ) -> Result<Vec<(Uuid, f64)>, DbError> {
         let conn = self.conn.lock().map_err(|_| DbError::Message("lock poisoned".into()))?;
-        let avg: Option<f64> = conn.query_row(
-            "SELECT AVG(total) FROM marks WHERE student_id = ?1 AND academic_year = ?2 AND term = ?3 AND total > 0",
-            params![student_id.to_string(), academic_year, term],
-            |row| row.get(0),
-        ).ok();
-        Ok(avg.unwrap_or(0.0))
+        let mut stmt = conn.prepare(
+            "SELECT m.student_id, AVG(m.total)
+             FROM marks m
+             JOIN students s ON s.id = m.student_id
+             WHERE s.class_level = ?1 AND m.academic_year = ?2 AND m.term = ?3 AND m.total > 0
+             GROUP BY m.student_id",
+        )?;
+        let rows = stmt.query_map(params![class_level, academic_year, term], |row| {
+            Ok((
+                Uuid::parse_str(&row.get::<_, String>(0)?).unwrap(),
+                row.get::<_, f64>(1)?,
+            ))
+        })?;
+        let mut averages: Vec<(Uuid, f64)> = rows.filter_map(Result::ok).collect();
+        averages.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        Ok(averages)
     }
 
     pub fn class_term_reports(

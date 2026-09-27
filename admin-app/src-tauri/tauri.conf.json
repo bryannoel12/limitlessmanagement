@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Limitless Admin",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "identifier": "com.limitless.admin",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -13,19 +13,39 @@
     "windows": [
       {
         "title": "Limitless Admin",
-        "width": 1200,
-        "height": 800,
-        "minWidth": 900,
-        "minHeight": 600
+        "width": 1280,
+        "height": 840,
+        "minWidth": 1024,
+        "minHeight": 680,
+        "resizable": true,
+        "maximizable": true,
+        "minimizable": true,
+        "closable": true,
+        "center": true,
+        "fullscreen": false,
+        "focus": true,
+        "decorations": true,
+        "dragDropEnabled": false
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost data: blob:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
     }
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["nsis"],
+    "publisher": "Limitless Management",
+    "shortDescription": "Private admin tool for school subscriptions and payment codes",
+    "category": "Business",
+    "copyright": "Copyright © Limitless Management",
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "displayLanguageSelector": false,
+        "startMenuFolder": "Limitless Management"
+      }
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

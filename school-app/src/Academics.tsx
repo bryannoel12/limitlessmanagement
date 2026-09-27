@@ -1,9 +1,18 @@
 import { useEffect, useState } from "react";
 import { api, Subject, TermReport, termLabel } from "./api";
+import { EmptyState, PageHero, PagedTable, SectionCard } from "./ui";
 
 type AcadTab = "subjects" | "marks" | "reports";
 
-export function AcademicsPage({ readOnly }: { readOnly: boolean }) {
+export function AcademicsPage({
+  readOnly,
+  lockedClass,
+  schoolName,
+}: {
+  readOnly: boolean;
+  lockedClass?: string;
+  schoolName?: string;
+}) {
   const [tab, setTab] = useState<AcadTab>("marks");
   const [academicYear, setAcademicYear] = useState("");
   const [term, setTerm] = useState("term1");
@@ -14,23 +23,28 @@ export function AcademicsPage({ readOnly }: { readOnly: boolean }) {
     api.getSchoolAcademicYear().then(setAcademicYear).catch(console.error);
     api.getClassLevels().then((levels) => {
       setClassLevels(levels);
-      if (levels.length) setClassLevel(levels[0]);
+      if (lockedClass) setClassLevel(lockedClass);
+      else if (levels.length) setClassLevel(levels[0]);
     }).catch(console.error);
-  }, []);
+  }, [lockedClass]);
 
   return (
     <>
-      <h2 className="page-title">Academics</h2>
+      <PageHero
+        eyebrow="Teaching"
+        title="Academics"
+        lede="Subjects, mark entry, and terminal reports for the selected class and term."
+      />
       <div className="actions" style={{ marginBottom: "1rem" }}>
         <button className={`btn ${tab === "marks" ? "" : "btn-secondary"}`} onClick={() => setTab("marks")}>Enter marks</button>
         <button className={`btn ${tab === "subjects" ? "" : "btn-secondary"}`} onClick={() => setTab("subjects")}>Subjects</button>
         <button className={`btn ${tab === "reports" ? "" : "btn-secondary"}`} onClick={() => setTab("reports")}>Term reports</button>
       </div>
-      <div className="card" style={{ marginBottom: "1rem" }}>
+      <SectionCard title="Academic context" lede="Set class, year, and term before entering marks or printing reports.">
         <div className="form-grid">
           <div className="field">
             <label>Class</label>
-            <select value={classLevel} onChange={(e) => setClassLevel(e.target.value)}>
+            <select disabled={!!lockedClass} value={classLevel} onChange={(e) => setClassLevel(e.target.value)}>
               {classLevels.map((c) => <option key={c}>{c}</option>)}
             </select>
           </div>
@@ -47,7 +61,7 @@ export function AcademicsPage({ readOnly }: { readOnly: boolean }) {
             </select>
           </div>
         </div>
-      </div>
+      </SectionCard>
       {tab === "subjects" && (
         <SubjectsTab readOnly={readOnly} classLevel={classLevel} academicYear={academicYear} />
       )}
@@ -55,7 +69,12 @@ export function AcademicsPage({ readOnly }: { readOnly: boolean }) {
         <MarksTab readOnly={readOnly} classLevel={classLevel} academicYear={academicYear} term={term} />
       )}
       {tab === "reports" && (
-        <ReportsTab classLevel={classLevel} academicYear={academicYear} term={term} />
+        <ReportsTab
+          classLevel={classLevel}
+          academicYear={academicYear}
+          term={term}
+          schoolName={schoolName || "School"}
+        />
       )}
     </>
   );
@@ -91,7 +110,7 @@ function SubjectsTab({ readOnly, classLevel, academicYear }: { readOnly: boolean
     <>
       {message && <div className="alert success">{message}</div>}
       {!readOnly && (
-        <div className="card">
+        <SectionCard title="Subjects" lede="Seed GES defaults or add your own subject list manually.">
           <div className="actions" style={{ marginBottom: "1rem" }}>
             <button type="button" className="btn btn-secondary" onClick={seed}>Load GES default subjects</button>
           </div>
@@ -104,17 +123,15 @@ function SubjectsTab({ readOnly, classLevel, academicYear }: { readOnly: boolean
             </div>
             <div className="actions"><button type="submit" className="btn">Add subject</button></div>
           </form>
-        </div>
+        </SectionCard>
       )}
-      <div className="card table-wrap">
-        <table>
-          <thead><tr><th>Subject</th><th>Class</th></tr></thead>
-          <tbody>
-            {subjects.map((s) => <tr key={s.id}><td>{s.name}</td><td>{s.class_level}</td></tr>)}
-          </tbody>
-        </table>
-        {subjects.length === 0 && <div className="empty">No subjects yet. Load defaults or add manually.</div>}
-      </div>
+      <SectionCard title="Subject list" lede="Subjects currently available for this class.">
+        <PagedTable
+          headers={["Subject", "Class"]}
+          rows={subjects.map((s) => [s.name, s.class_level])}
+          empty={<EmptyState title="No subjects yet" body="Load defaults or add the first subject manually." />}
+        />
+      </SectionCard>
     </>
   );
 }
@@ -176,7 +193,7 @@ function MarksTab({
 
   return (
     <>
-      <div className="card">
+      <SectionCard title="Mark entry" lede="Class score is out of 50, exam is out of 50, total is out of 100.">
         <div className="field" style={{ maxWidth: 320 }}>
           <label>Subject</label>
           <select value={subjectId} onChange={(e) => setSubjectId(e.target.value)}>
@@ -184,8 +201,9 @@ function MarksTab({
           </select>
         </div>
         <p style={{ color: "#64748b", fontSize: "0.9rem" }}>Class score out of 50 · Exam out of 50 · Total out of 100</p>
-      </div>
-      <div className="card table-wrap">
+      </SectionCard>
+      <SectionCard title="Class marks" lede="Enter scores directly into the table below.">
+      <div className="table-wrap premium-table">
         <table>
           <thead>
             <tr><th>Adm.</th><th>Student</th><th>Class (50)</th><th>Exam (50)</th><th>Total</th></tr>
@@ -215,6 +233,7 @@ function MarksTab({
         </table>
         {rows.length === 0 && <div className="empty">No students in this class.</div>}
       </div>
+      </SectionCard>
       {rows.length > 0 && (
         <div className="actions">
           <button className="btn" onClick={saveAll}>Save marks</button>
@@ -225,14 +244,29 @@ function MarksTab({
   );
 }
 
-function ReportsTab({ classLevel, academicYear, term }: { classLevel: string; academicYear: string; term: string }) {
+function ReportsTab({
+  classLevel,
+  academicYear,
+  term,
+  schoolName,
+}: {
+  classLevel: string;
+  academicYear: string;
+  term: string;
+  schoolName: string;
+}) {
   const [reports, setReports] = useState<TermReport[]>([]);
   const [selected, setSelected] = useState<TermReport | null>(null);
+  const [schoolLogo, setSchoolLogo] = useState("");
 
   useEffect(() => {
     if (!academicYear) return;
     api.classTermReports(classLevel, academicYear, term).then(setReports).catch(console.error);
   }, [classLevel, academicYear, term]);
+
+  useEffect(() => {
+    api.getSchoolLogo().then((logo) => setSchoolLogo(logo || "")).catch(console.error);
+  }, []);
 
   if (selected) {
     return (
@@ -241,8 +275,12 @@ function ReportsTab({ classLevel, academicYear, term }: { classLevel: string; ac
           <button className="btn btn-secondary" onClick={() => setSelected(null)}>← Back to list</button>
           <button className="btn btn-secondary" onClick={() => window.print()}>Print report</button>
         </div>
-        <div className="card report-sheet">
-          <h3 style={{ marginTop: 0, textAlign: "center" }}>Terminal Report</h3>
+        <SectionCard title="Terminal report" lede="Ready to print for the selected student." className="report-sheet">
+          <div className="report-brand">
+            {schoolLogo && <img src={schoolLogo} alt="" />}
+            <h3 style={{ marginTop: 0, textAlign: "center" }}>{schoolName}</h3>
+            <p style={{ textAlign: "center", marginTop: 0 }}>Terminal Report</p>
+          </div>
           <p><strong>{selected.student_name}</strong> · {selected.admission_number} · {selected.class_level}</p>
           <p>{termLabel(selected.term)} · {selected.academic_year}</p>
           <table>
@@ -268,33 +306,25 @@ function ReportsTab({ classLevel, academicYear, term }: { classLevel: string; ac
               <p><strong>Position:</strong> {selected.position} of {selected.total_students}</p>
             )}
           </div>
-        </div>
+        </SectionCard>
       </>
     );
   }
 
   return (
-    <div className="card table-wrap">
-      <table>
-        <thead><tr><th>Adm.</th><th>Student</th><th>Average</th><th>Grade</th><th>Position</th><th></th></tr></thead>
-        <tbody>
-          {reports.map((r) => (
-            <tr key={r.student_id}>
-              <td>{r.admission_number}</td>
-              <td>{r.student_name}</td>
-              <td>{r.average > 0 ? `${r.average.toFixed(1)}%` : "—"}</td>
-              <td>{r.overall_grade || "—"}</td>
-              <td>{r.position ? `${r.position}/${r.total_students}` : "—"}</td>
-              <td>
-                <button className="btn btn-secondary" style={{ padding: "0.3rem 0.6rem" }} onClick={() => setSelected(r)}>
-                  View
-                </button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {reports.length === 0 && <div className="empty">No students in this class.</div>}
-    </div>
+    <SectionCard title="Terminal reports" lede="Open any student's report sheet and print it.">
+      <PagedTable
+        headers={["Adm.", "Student", "Average", "Grade", "Position", "Action"]}
+        rows={reports.map((r) => [
+          r.admission_number,
+          r.student_name,
+          r.average > 0 ? `${r.average.toFixed(1)}%` : "—",
+          r.overall_grade || "—",
+          r.position ? `${r.position}/${r.total_students}` : "—",
+          <button className="btn btn-secondary" onClick={() => setSelected(r)}>View</button>,
+        ])}
+        empty={<EmptyState title="No students in this class" body="Reports will appear when marks are available for this class." />}
+      />
+    </SectionCard>
   );
 }
